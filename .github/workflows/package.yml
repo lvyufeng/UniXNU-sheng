@@ -1,3 +1,4 @@
+# First-install iPadOS 27 build for one sheng tablet (lvyufeng/UniXNU-sheng fork).
 name: package
 
 # scripts/package.sh of this repository on a macOS runner, with the UniXNU and uefi-sheng
