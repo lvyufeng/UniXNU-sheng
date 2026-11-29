@@ -164,7 +164,6 @@ jobs:
           if not path.is_file() and os.environ['INIT_DATA'] != 'true':
               raise SystemExit('No saved seed. Supply the ORIGINAL seed for an existing installation, or select init_data for a FIRST installation')
           PY
-          PYEOF
       - name: add ios27 link stubs
         continue-on-error: true
         run: |
@@ -185,7 +184,6 @@ jobs:
           '''
           p.write_text(p.read_text() + stubs)
           print('link stubs appended')
-          PYEOF
           PYEOF
       - name: relax unused warnings for ios27 board kits
         continue-on-error: true
