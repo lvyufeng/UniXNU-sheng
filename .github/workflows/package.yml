@@ -126,6 +126,11 @@ jobs:
           f.write_text(s)
           print("touch include patch applied:", changed)
           PYEOF
+      - name: shrink native kernel size for ios27
+        continue-on-error: true
+        run: |
+          python3 -c 'from pathlib import Path; p=Path("UniXNU/scripts/build-xnu-4k-baseline.sh"); s=p.read_text(); m="CFLAGS_EXTRA=\"$EXTRA_CFLAGS\""; assert m in s; p.write_text(s.replace(m, "CFLAGS_EXTRA=\"$EXTRA_CFLAGS -Os -fno-sanitize=signed-integer-overflow\""))'
+          grep -c -- '-Os' UniXNU/scripts/build-xnu-4k-baseline.sh
       - name: add ios27 link stubs
         continue-on-error: true
         run: |
