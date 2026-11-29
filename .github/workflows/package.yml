@@ -171,9 +171,9 @@ jobs:
           from pathlib import Path
           p = Path('UniXNU/kits/XnuPrelink/fileset_layout.py')
           s = p.read_text()
-          old = "        self.reserve('__DATA', self.roots['__DATA']['va'])\n"
-          assert old in s, 'layout anchor missing'
-          new = (
+          old_data = "        self.reserve('__DATA', self.roots['__DATA']['va'])\n"
+          assert old_data in s, 'data anchor missing'
+          new_data = (
               "        data_root = self.roots['__DATA']\n"
               "        data_size = self.span('__DATA')\n"
               "        inside = sorted((b, e) for b, e in self.occupied\n"
@@ -183,13 +183,28 @@ jobs:
               "        print('native __DATA %#x root %#x@%#x tail %#x needed %#x' % (data_size, data_root['size'], data_root['va'], tail, needed))\n"
               "        if needed > data_root['size']:\n"
               "            data_root['size'] = needed\n"
-              "            print('grew __DATA root to %#x, cursor bumps to %#x' % (needed, data_root['va'] + needed - cache.base))\n"
-              "            self.cursor = max(self.cursor, data_root['va'] + needed - cache.base)\n"
               "        self.reserve('__DATA', tail)\n"
+              "        floor = max([data_root['va'] + data_root['size']] + [e for b, e in self.occupied])\n"
+              "        before = self.cursor\n"
+              "        self.cursor = max(self.cursor, floor - cache.base)\n"
+              "        print('cursor %#x -> %#x (floor %#x)' % (before, self.cursor, floor))\n"
           )
-          s = s.replace(old, new, 1)
+          s = s.replace(old_data, new_data, 1)
+          old_link = (
+              "        for name in ('__LINKINFO', '__LINKEDIT'):\n"
+              "            self.reserve(name, self.allocate(self.segment(name)['size']))\n"
+          )
+          assert old_link in s, 'linkinfo anchor missing'
+          new_link = (
+              "        for name in ('__LINKINFO', '__LINKEDIT'):\n"
+              "            address = self.allocate(self.segment(name)['size'])\n"
+              "            self.reserve(name, address)\n"
+              "            self.roots[name] = dict(self.roots[name], va=address, fileoff=address-cache.base,\n"
+              "                                    filesize=self.segment(name)['filesize'])\n"
+          )
+          s = s.replace(old_link, new_link, 1)
           p.write_text(s)
-          print('data-root extension patch applied')
+          print('data-root and linkinfo placement patched')
           PYEOF
       - name: shrink native kernel size for ios27
         continue-on-error: true
