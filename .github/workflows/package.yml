@@ -53,6 +53,9 @@ jobs:
           submodules: recursive
       - name: fetch wifi sources
         run: |
+          python3 device/drivers/Ath12kWifi/tools/fetch-sources.py || true
+          git -C device/drivers/Ath12kWifi/deps/freebsd fetch --depth 1 origin 95719d8a895bf8170851e9844d9b4092b1d2b6fe || git -C device/drivers/Ath12kWifi/deps/freebsd fetch --unshallow origin
+          git -C device/drivers/Ath12kWifi/deps/freebsd checkout 95719d8a895bf8170851e9844d9b4092b1d2b6fe
           python3 device/drivers/Ath12kWifi/tools/fetch-sources.py
           python3 device/drivers/Ath12kWifi/tools/fetch-sources.py --check
       - name: tools
