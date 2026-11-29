@@ -164,6 +164,26 @@ jobs:
           if not path.is_file() and os.environ['INIT_DATA'] != 'true':
               raise SystemExit('No saved seed. Supply the ORIGINAL seed for an existing installation, or select init_data for a FIRST installation')
           PY
+      - name: place native data in the collection data hole
+        continue-on-error: true
+        run: |
+          python3 - <<'PYEOF'
+          from pathlib import Path
+          p = Path('UniXNU/kits/XnuPrelink/fileset_layout.py')
+          s = p.read_text()
+          old = "        self.reserve('__DATA', self.roots['__DATA']['va'])\n"
+          assert old in s, 'layout anchor missing'
+          new = (
+              "        size = self.span('__DATA')\n"
+              "        root = self.roots['__DATA']\n"
+              "        inside = [(b, e) for b, e in sorted(self.occupied) if b < root['va'] + root['size'] and e > root['va']]\n"
+              "        print('native __DATA %#x root %#x@%#x occupied-inside %s' % (size, root['size'], root['va'], [(hex(b), hex(e)) for b, e in inside[:8]]))\n"
+              "        self.reserve('__DATA', self.hole('__DATA', size))\n"
+          )
+          s = s.replace(old, new, 1)
+          p.write_text(s)
+          print('layout patch applied')
+          PYEOF
       - name: shrink native kernel size for ios27
         continue-on-error: true
         run: |
