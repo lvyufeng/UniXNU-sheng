@@ -1,28 +1,14 @@
 name: package
 
-# scripts/package.sh of this repository on a macOS runner, with the UniXNU and uefi-sheng
-# checkouts beside it, the layout board.toml names. The platform seed comes from the
-# repository secret UNIXNU_UNIQUE_CHIP_ID and is baked into the images, so the run's
-# artifacts belong to one device alone: download them, then delete the run.
-
+# Kernel-only build for bring-up debugging: no runtime addons, no data seed.
 on:
   workflow_dispatch:
     inputs:
       os:
-        description: "OS profile of the images"
+        description: "OS profile"
         type: choice
-        options: ["27", "26", "17"]
+        options: ["27"]
         default: "27"
-      init_data:
-        description: "Create a NEW installation seed if no saved seed exists (iPadOS 27 only)"
-        type: boolean
-        default: false
-      data_seed_url:
-        description: "Optional original data.dbr URL for an existing installation; otherwise use the saved cache"
-        type: string
-      data_seed_sha256:
-        description: "Required SHA-256 when data_seed_url is supplied"
-        type: string
 
 permissions:
   contents: read
@@ -43,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: UniXNU/UniXNU
-          ref: 47657585ad2b357de7d544e7bd94057d0cef6c13 # merged UniXNU #332 GPU/memory/display fixes and docs
+          ref: 47657585ad2b357de7d544e7bd94057d0cef6c13
           path: UniXNU
           submodules: recursive
       - uses: actions/checkout@v4
@@ -51,13 +37,6 @@ jobs:
           repository: UniXNU/uefi-sheng
           path: uefi-sheng
           submodules: recursive
-      - name: fetch wifi sources
-        run: |
-          python3 device/drivers/Ath12kWifi/tools/fetch-sources.py || true
-          git -C device/drivers/Ath12kWifi/deps/freebsd fetch --depth 1 origin 95719d8a895bf8170851e9844d9b4092b1d2b6fe || git -C device/drivers/Ath12kWifi/deps/freebsd fetch --unshallow origin
-          git -C device/drivers/Ath12kWifi/deps/freebsd checkout 95719d8a895bf8170851e9844d9b4092b1d2b6fe
-          python3 device/drivers/Ath12kWifi/tools/fetch-sources.py
-          python3 device/drivers/Ath12kWifi/tools/fetch-sources.py --check
       - name: tools
         run: |
           brew install dtc llvm lld cmake mtools ninja glslang shaderc spirv-tools bison pkgconf rustup blacktop/tap/ipsw
@@ -68,7 +47,6 @@ jobs:
             echo "/opt/homebrew/opt/bison/bin"
           } >> "$GITHUB_PATH"
           rustup toolchain install 1.98.0 --profile minimal --component rust-src
-          # Fail fast, naming the tool, before forty minutes of build.
           ok=1
           for t in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool \
                    mformat mcopy ipsw; do
@@ -78,107 +56,23 @@ jobs:
             [ -f "/opt/homebrew/opt/llvm/bin/$t" ] || [ -f "/opt/homebrew/opt/lld/bin/$t" ] || { echo "missing tool: $t"; ok=0; }
           done
           [ "$ok" = 1 ]
-      - name: platform seed
-        env:
-          seed: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+      - name: fetch wifi sources
         run: |
-          if ! [[ "$seed" =~ ^[0-9a-fA-F]{8}$ ]]; then
-            echo 'Set the repository secret UNIXNU_UNIQUE_CHIP_ID: the platform seed of the device, 8 hex digits.' >&2
-            exit 1
-          fi
-      - name: seed cache identity
-        id: seed-key
-        env:
-          SEED: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          python3 device/drivers/Ath12kWifi/tools/fetch-sources.py || true
+          git -C device/drivers/Ath12kWifi/deps/freebsd fetch --depth 1 origin 95719d8a895bf8170851e9844d9b4092b1d2b6fe || git -C device/drivers/Ath12kWifi/deps/freebsd fetch --unshallow origin
+          git -C device/drivers/Ath12kWifi/deps/freebsd checkout 95719d8a895bf8170851e9844d9b4092b1d2b6fe
+          python3 device/drivers/Ath12kWifi/tools/fetch-sources.py
+          python3 device/drivers/Ath12kWifi/tools/fetch-sources.py --check
+      - name: skip conflicting diagnostic patch
         run: |
-          python3 - <<'PY'
-          import hashlib, os
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-              out.write('key=data-seed-v1-' + hashlib.sha256(os.environ['SEED'].encode()).hexdigest()[:16] + '\n')
-          PY
-      - uses: actions/cache/restore@v4
-        id: data-cache
-        if: inputs.os == '27'
-        with:
-          path: |
-            UniXNU/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/runtime/data.dbr
-            UniXNU/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/runtime/inputs.json
-          key: ${{ steps.seed-key.outputs.key }}-${{ inputs.os }}
-      - name: prepare preserved Data seed
-        if: inputs.os == '27'
-        env:
-          INIT_DATA: ${{ inputs.init_data }}
-        run: |
-          python3 - <<'PY'
-          import hashlib, json, os, pathlib, urllib.request
-          inputs = json.loads(pathlib.Path(os.environ['GITHUB_EVENT_PATH']).read_text())['inputs']
-          path = pathlib.Path('UniXNU/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/runtime/data.dbr')
-          url, digest = inputs.get('data_seed_url', ''), inputs.get('data_seed_sha256', '').lower()
-          if url:
-              print('::add-mask::' + url)
-              if not url.startswith('https://') or len(digest) != 64 or any(c not in '0123456789abcdef' for c in digest):
-                  raise SystemExit('A seed URL requires HTTPS and its SHA-256')
-              with urllib.request.urlopen(url, timeout=120) as source:
-                  data = source.read(64 * 1024 * 1024 + 1)
-              if len(data) > 64 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != digest:
-                  raise SystemExit('Seed size or SHA-256 mismatch')
-              if path.exists() and path.read_bytes() != data:
-                  raise SystemExit('Saved seed differs; preserve and inspect it instead of replacing this installation')
-              path.parent.mkdir(parents=True, exist_ok=True)
-              path.write_bytes(data)
-          if not path.is_file() and os.environ['INIT_DATA'] != 'true':
-              raise SystemExit('No saved seed. Supply the ORIGINAL seed for an existing installation, or select init_data for a FIRST installation')
-          PY
-      - name: package
-        id: package
-        continue-on-error: true
-        working-directory: device
+          python3 -c 'from pathlib import Path; p=Path("device/patches/xnu-12377/series"); p.write_text("".join(l for l in p.read_text().splitlines(True) if l.strip()!="sheng-startup-failure-log.patch"))'
+      - name: kernel build
         env:
           UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
-          GITHUB_TOKEN: ${{ github.token }}
-          INIT_DATA: ${{ inputs.init_data }}
-          OS_PROFILE: ${{ inputs.os }}
-        run: |
-          args=(--os "$OS_PROFILE" --uefi ../uefi-sheng)
-          if [ "$OS_PROFILE" = 27 ] && [ "$INIT_DATA" = true ]; then
-            args+=(--init-data)
-          fi
-          scripts/package.sh "${args[@]}"
-      - name: kernel only build
-        if: always() && steps.package.outcome == 'failure'
         working-directory: UniXNU
         run: |
-          ./unixnu build kernel prelink -D "$GITHUB_WORKSPACE/device" --os 27 || true
-          ls -l "$GITHUB_WORKSPACE"/UniXNU/out/sheng/*/*/kernel/ 2>/dev/null || true
-
-      - uses: actions/cache/save@v4
-        if: always() && inputs.os == '27' && steps.data-cache.outputs.cache-hit != 'true' && hashFiles('UniXNU/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/runtime/data.dbr') != ''
-        with:
-          path: |
-            UniXNU/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/runtime/data.dbr
-            UniXNU/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/runtime/inputs.json
-          key: ${{ steps.seed-key.outputs.key }}-${{ inputs.os }}
-      - name: installation seed backup
-        if: always() && inputs.os == '27' && hashFiles('UniXNU/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/runtime/data.dbr') != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: installation-seed-${{ inputs.os }}
-          retention-days: 1
-          path: |
-            UniXNU/out/sheng/*/*/runtime/data.dbr
-            UniXNU/out/sheng/*/*/runtime/inputs.json
-      - name: images
-        uses: actions/upload-artifact@v4
-        with:
-          name: images-${{ inputs.os }}
-          retention-days: 1
-          if-no-files-found: error
-          path: |
-            UniXNU/out/sheng/*/*/boot/boot.img
-            UniXNU/out/sheng/*/*/payload/payload.img
-            UniXNU/out/sheng/*/*/kernel/kernel.macho
-            UniXNU/out/sheng/*/*/package.manifest.json
-      - name: kernel images on failure
+          ./unixnu build kernel prelink -D "$GITHUB_WORKSPACE/device" --os "${{ inputs.os }}"
+      - name: upload kernel
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -187,5 +81,7 @@ jobs:
           if-no-files-found: warn
           path: |
             UniXNU/out/sheng/*/*/kernel/kernel.macho
-            UniXNU/out/sheng/*/*/payload/payload.img
-            UniXNU/out/sheng/*/*/boot/boot.img
+            UniXNU/out/sheng/*/*/kernel/kernel.macho.adt
+            UniXNU/out/sheng/*/*/kernel/kernel.macho.trustcache
+            UniXNU/out/sheng/*/*/kernel/kernel.macho.crypto-hmac.json
+            UniXNU/out/sheng/*/*/logs/kernel.log
