@@ -71,6 +71,7 @@ jobs:
           UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
         working-directory: UniXNU
         run: |
+          ./unixnu defconfig sheng_ipados27_defconfig -D "$GITHUB_WORKSPACE/device" --os "${{ inputs.os }}"
           ./unixnu build kernel prelink -D "$GITHUB_WORKSPACE/device" --os "${{ inputs.os }}"
       - name: upload kernel
         if: always()
