@@ -127,6 +127,7 @@ jobs:
               raise SystemExit('No saved seed. Supply the ORIGINAL seed for an existing installation, or select init_data for a FIRST installation')
           PY
       - name: package
+        id: package
         continue-on-error: true
         working-directory: device
         env:
@@ -140,6 +141,13 @@ jobs:
             args+=(--init-data)
           fi
           scripts/package.sh "${args[@]}"
+      - name: kernel only build
+        if: always() && steps.package.outcome == 'failure'
+        working-directory: UniXNU
+        run: |
+          ./unixnu build kernel prelink -D "$GITHUB_WORKSPACE/device" --os 27 || true
+          ls -l "$GITHUB_WORKSPACE"/UniXNU/out/sheng/*/*/kernel/ 2>/dev/null || true
+
       - uses: actions/cache/save@v4
         if: always() && inputs.os == '27' && steps.data-cache.outputs.cache-hit != 'true' && hashFiles('UniXNU/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/runtime/data.dbr') != ''
         with:
