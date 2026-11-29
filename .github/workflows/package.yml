@@ -164,6 +164,54 @@ jobs:
           if not path.is_file() and os.environ['INIT_DATA'] != 'true':
               raise SystemExit('No saved seed. Supply the ORIGINAL seed for an existing installation, or select init_data for a FIRST installation')
           PY
+          PYEOF
+      - name: add ios27 link stubs
+        continue-on-error: true
+        run: |
+          python3 - <<'PYEOF'
+          from pathlib import Path
+          p = Path('device/package/BootLog.c')
+          stubs = '''
+              #pragma clang diagnostic push
+              #pragma clang diagnostic ignored "-Wmissing-prototypes"
+              uint64_t cs_native4k_chunk_ticks=0,cs_native4k_digest_bytes[2]={0},cs_native4k_digest_cpu[2]={0},cs_native4k_digest_wall[2]={0},cs_native4k_record_ticks=0;
+              int iokit_physical_descriptor_close_notify(void){return 0;}
+              int ml_static_mfree_prepare(void){return 0;}
+              int native_legacy_request_layout(void){return 0;}
+              int sheng_ethernet_probe(void){return 0;}
+              int sheng_software_aes_probe(void){return 0;}
+              volatile uint32_t native_aes_registered=0,native_aes_fairplay_key_uses=0,native_aes_nonce_key_uses=0,native_aes_unsupported_key=0,native_aes_last_unsupported_selector=0,native_vmm_hide_hits=0;
+              #pragma clang diagnostic pop
+          '''
+          p.write_text(p.read_text() + stubs)
+          print('link stubs appended')
+          PYEOF
+          PYEOF
+      - name: relax unused warnings for ios27 board kits
+        continue-on-error: true
+        run: |
+          python3 -c 'from pathlib import Path; p=Path("device/scripts/build-gop-legacy-display-27.py"); s=p.read_text(); a,b=chr(39),chr(34); s=s.replace(a+"-Wno-unused-parameter"+a, a+"-Wno-unused-parameter"+a+","+a+"-Wno-unused-function"+a+","+a+"-Wno-unused-const-variable"+a+","+a+"-Wno-unused-variable"+a).replace(b+"-Wno-unused-parameter"+b, b+"-Wno-unused-parameter"+b+","+b+"-Wno-unused-function"+b+","+b+"-Wno-unused-const-variable"+b+","+b+"-Wno-unused-variable"+b); p.write_text(s)'
+          python3 -m py_compile device/scripts/build-gop-legacy-display-27.py
+      - name: add touch include dirs to ios27 display build
+        continue-on-error: true
+        run: |
+          python3 - <<'PYEOF'
+          from pathlib import Path
+          f = Path("device/scripts/build-gop-legacy-display-27.py")
+          if not f.is_file():
+              raise SystemExit("build-gop-legacy-display-27.py not found")
+          s = f.read_text()
+          inc = ", '-I', str(ROOT / 'drivers/QcomGeniSpi'), '-I', str(ROOT / 'drivers/ShengNovatekTouch')"
+          a = "'-Wno-deprecated-enum-enum-conversion', '-I', str(ROOT / '.cache/xnu-work/osfmk'), *extra]"
+          b = "'-I', str(ROOT / '.cache/xnu-work/osfmk'), '-I', str(ROOT / 'kits/sheng')]"
+          changed = 0
+          if a in s:
+              s = s.replace(a, a[:-1] + inc + "]", 1); changed += 1
+          if b in s:
+              s = s.replace(b, b[:-1] + inc + "]", 1); changed += 1
+          f.write_text(s)
+          print("touch include patch applied:", changed)
+          PYEOF
       - name: package
         id: package
         continue-on-error: true
