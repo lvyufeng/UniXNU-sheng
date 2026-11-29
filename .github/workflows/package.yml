@@ -66,6 +66,12 @@ jobs:
       - name: skip conflicting diagnostic patch
         run: |
           python3 -c 'from pathlib import Path; p=Path("device/patches/xnu-12377/series"); p.write_text("".join(l for l in p.read_text().splitlines(True) if l.strip()!="sheng-startup-failure-log.patch"))'
+      - name: extract proprietary firmware
+        continue-on-error: true
+        run: |
+          cd device
+          python3 scripts/extract-files.py 2>&1 | tail -8
+          python3 scripts/extract-files.py --check 2>&1 | tail -3
       - name: resolve QcomGeniSpi headers for ios27 source drivers
         continue-on-error: true
         run: |
