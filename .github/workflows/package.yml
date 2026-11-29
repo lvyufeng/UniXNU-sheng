@@ -161,8 +161,10 @@ jobs:
               "        for name in ('__LINKINFO', '__LINKEDIT'):\n"
               "            address = self.allocate(self.segment(name)['size'])\n"
               "            self.reserve(name, address)\n"
-              "            self.roots[name] = dict(self.roots[name], va=address, fileoff=address-cache.base,\n"
-              "                                    filesize=self.segment(name)['filesize'])\n"
+              "            if name in self.roots:\n"
+              "                self.roots[name] = dict(self.roots[name], va=address,\n"
+              "                                        fileoff=address-cache.base,\n"
+              "                                        filesize=self.segment(name)['filesize'])\n"
           )
           s = s.replace(old_link, new_link, 1)
           p.write_text(s)
