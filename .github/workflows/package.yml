@@ -66,6 +66,60 @@ jobs:
       - name: skip conflicting diagnostic patch
         run: |
           python3 -c 'from pathlib import Path; p=Path("device/patches/xnu-12377/series"); p.write_text("".join(l for l in p.read_text().splitlines(True) if l.strip()!="sheng-startup-failure-log.patch"))'
+      - name: resolve QcomGeniSpi headers for ios27 source drivers
+        continue-on-error: true
+        run: |
+          python3 - <<'PYEOF'
+          from pathlib import Path
+          import os
+          f = Path("UniXNU/scripts/build-sheng-source-drivers.py")
+          if not f.is_file():
+              print("build-sheng-source-drivers.py not found")
+              raise SystemExit(0)
+          s = f.read_text()
+          anchor = "ROOT = Path(__file__).resolve().parents[1]"
+          if "_qcom_geni_spi_dir" not in s:
+              assert anchor in s, "ROOT anchor missing"
+              func = anchor + chr(10) + chr(10) + chr(10).join([
+                  "def _qcom_geni_spi_dir():",
+                  "    ws = os.environ.get('GITHUB_WORKSPACE') or str(Path.cwd())",
+                  "    candidates = [ROOT / 'drivers/QcomGeniSpi', Path(ws) / 'UniXNU/drivers/QcomGeniSpi']",
+                  "    for candidate in candidates:",
+                  "        if (candidate / 'GeniSpi.h').is_file():",
+                  "            return candidate",
+                  "    raise SystemExit('GeniSpi.h not found in: ' + ', '.join(str(c) for c in candidates))",
+              ])
+              s = s.replace(anchor, func, 1)
+          s = s.replace("str(ROOT / 'drivers/QcomGeniSpi')", "str(_qcom_geni_spi_dir())")
+          s = s.replace("(ROOT / 'drivers/QcomGeniSpi/GeniSpi.c', [])", "(_qcom_geni_spi_dir() / 'GeniSpi.c', [])")
+          f.write_text(s)
+          print("GeniSpi include patched:", s.count("_qcom_geni_spi_dir()"))
+          PYEOF
+      - name: relax unused warnings for ios27 board kits
+        continue-on-error: true
+        run: |
+          python3 -c 'from pathlib import Path; p=Path("device/scripts/build-gop-legacy-display-27.py"); s=p.read_text(); a,b=chr(39),chr(34); s=s.replace(a+"-Wno-unused-parameter"+a, a+"-Wno-unused-parameter"+a+","+a+"-Wno-unused-function"+a+","+a+"-Wno-unused-const-variable"+a+","+a+"-Wno-unused-variable"+a).replace(b+"-Wno-unused-parameter"+b, b+"-Wno-unused-parameter"+b+","+b+"-Wno-unused-function"+b+","+b+"-Wno-unused-const-variable"+b+","+b+"-Wno-unused-variable"+b); p.write_text(s)'
+          python3 -m py_compile device/scripts/build-gop-legacy-display-27.py
+      - name: add touch include dirs to ios27 display build
+        continue-on-error: true
+        run: |
+          python3 - <<'PYEOF'
+          from pathlib import Path
+          f = Path("device/scripts/build-gop-legacy-display-27.py")
+          if not f.is_file():
+              raise SystemExit("build-gop-legacy-display-27.py not found")
+          s = f.read_text()
+          inc = ", '-I', str(ROOT / 'drivers/QcomGeniSpi'), '-I', str(ROOT / 'drivers/ShengNovatekTouch')"
+          a = "'-Wno-deprecated-enum-enum-conversion', '-I', str(ROOT / '.cache/xnu-work/osfmk'), *extra]"
+          b = "'-I', str(ROOT / '.cache/xnu-work/osfmk'), '-I', str(ROOT / 'kits/sheng')]"
+          changed = 0
+          if a in s:
+              s = s.replace(a, a[:-1] + inc + "]", 1); changed += 1
+          if b in s:
+              s = s.replace(b, b[:-1] + inc + "]", 1); changed += 1
+          f.write_text(s)
+          print("touch include patch applied:", changed)
+          PYEOF
       - name: kernel build
         env:
           UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
