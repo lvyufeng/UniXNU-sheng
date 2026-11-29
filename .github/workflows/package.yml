@@ -141,11 +141,12 @@ jobs:
               "        inside = sorted((b, e) for b, e in self.occupied\n"
               "                        if b < data_root['va'] + data_root['size'] and e > data_root['va'])\n"
               "        tail = align(max([data_root['va']] + [e for b, e in inside]))\n"
-              "        print('native __DATA %#x root %#x@%#x tail %#x' % (data_size, data_root['size'], data_root['va'], tail))\n"
-              "        if tail + data_size > data_root['va'] + data_root['size']:\n"
-              "            grown = align(tail + data_size - data_root['va'])\n"
-              "            print('growing __DATA root from %#x to %#x' % (data_root['size'], grown))\n"
-              "            data_root['size'] = grown\n"
+              "        needed = align(tail + data_size - data_root['va'])\n"
+              "        print('native __DATA %#x root %#x@%#x tail %#x needed %#x' % (data_size, data_root['size'], data_root['va'], tail, needed))\n"
+              "        if needed > data_root['size']:\n"
+              "            data_root['size'] = needed\n"
+              "            print('grew __DATA root to %#x, cursor bumps to %#x' % (needed, data_root['va'] + needed - cache.base))\n"
+              "            self.cursor = max(self.cursor, data_root['va'] + needed - cache.base)\n"
               "        self.reserve('__DATA', tail)\n"
           )
           s = s.replace(old, new, 1)
