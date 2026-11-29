@@ -1,0 +1,139 @@
+name: userdata
+
+# Root volume: `unixnu build userdata` writes userdata-root.img (the unchanged OS and SystemOS
+# disk images of the profile's IPSW behind a small manifest) for `fastboot flash userdata`.
+# The IPSW members are read with HTTP range requests. The image holds no platform seed and no
+# user data, so it is not tied to one device. Download the artifact, then delete the run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: "OS profile of the root volume"
+        type: choice
+        options: ["27", "26", "17"]
+        default: "27"
+      dry_run:
+        description: "Only check sizes and pins; write nothing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: userdata-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  userdata:
+    runs-on: macos-26
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: device
+          submodules: recursive
+      - uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: f5c9e727fa7fcbe3aab5673187c5182e5394e61f # same pin as package.yml
+          path: UniXNU
+          submodules: recursive
+      - name: tools
+        run: |
+          # The release assets of blacktop/ipsw answered 504 for hours on 2026-11-08, so the formula
+          # install can fail; build the same tag from source then.
+          if ! brew install blacktop/tap/ipsw; then
+            brew install go
+            GOBIN="$HOME/.local/bin" go install github.com/blacktop/ipsw/cmd/ipsw@v3.1.743
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.local/bin:$PATH"
+          fi
+          command -v ipsw
+          ipsw version || true
+      - name: free space
+        run: df -h /System/Volumes/Data
+      - name: userdata root image
+        working-directory: UniXNU
+        env:
+          OS_PROFILE: ${{ inputs.os }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=(--device ../device --os "$OS_PROFILE")
+          if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
+          python3 ./unixnu build userdata "${args[@]}"
+          df -h /System/Volumes/Data
+      - name: root policy tables
+        # The boot image carries only the 544-byte signed VerifiedRoot headers
+        # (scripts/policies/<profile>/<window>/manifest.header.bin, CONFIG_XNU_SOURCE_STORAGE_TABLES="userdata").
+        # NativeUfs reads each hash table from the root image object "<window>.vroot"; without it, root step 3
+        # fails with "root window preparation failed". The table is the SHA-256 of every 4096-byte block of
+        # the window (VerifiedRoot tools/manifest.py), so it is rebuilt here and checked against the signed header.
+        if: inputs.dry_run != true
+        run: |
+          python3 - <<'PY2'
+          import hashlib, json, pathlib, struct, sys
+          report_path = next(pathlib.Path('UniXNU/out/sheng').glob('*/*/userdata/userdata-root.json'))
+          profile = report_path.parts[3]
+          policies = pathlib.Path('device/scripts/policies') / profile
+          if not policies.is_dir():
+              sys.exit(f'no signed root policies for {profile} under {policies}')
+          report = json.loads(report_path.read_text())
+          image = report_path.with_suffix('.img')
+          out = pathlib.Path('vroot'); out.mkdir()
+          with image.open('rb') as handle:
+              for window in report['windows']:
+                  name = window['name']
+                  header = (policies / name / 'manifest.header.bin').read_bytes()
+                  record = json.loads((policies / name / 'verification.json').read_text())
+                  magic, _, _, block, _, image_bytes, count = struct.unpack_from('<8s4I2Q', header)
+                  table_digest = header[88:120]
+                  print(f'{name}: window {window["size"]} bytes sha256 {window["sha256"]}')
+                  print(f'{name}: policy {image_bytes} bytes sha256 {record["image_sha256"]} blocks {count}')
+                  if magic != b'VROOT01\0' or block != 4096 or len(header) != 544:
+                      sys.exit(f'{name}: unexpected policy header')
+                  if window['size'] != image_bytes or window['sha256'] != record['image_sha256']:
+                      sys.exit(f'{name}: the IPSW disk image differs from the signed policy (size or SHA-256)')
+                  table, digest = bytearray(), hashlib.sha256()
+                  handle.seek(window['offset'])
+                  remaining = image_bytes
+                  while remaining:
+                      data = handle.read(min(4096, remaining))
+                      if not data:
+                          sys.exit(f'{name}: short read')
+                      table += hashlib.sha256(data).digest()
+                      remaining -= len(data)
+                  if len(table) != count * 32 or hashlib.sha256(table).digest() != table_digest:
+                      sys.exit(f'{name}: rebuilt hash table does not match the signed header')
+                  (out / f'{name}.vroot').write_bytes(table)
+                  print(f'{name}.vroot: {len(table)} bytes, sha256 {hashlib.sha256(table).hexdigest()} (matches signed header)')
+          (out / 'pass1.json').write_text(json.dumps(report['windows']))
+          PY2
+      - name: userdata root image with policy tables
+        if: inputs.dry_run != true
+        working-directory: UniXNU
+        env:
+          OS_PROFILE: ${{ inputs.os }}
+        run: |
+          objects=()
+          for t in ../vroot/*.vroot; do objects+=(--object "$(basename "$t")=$t"); done
+          python3 ./unixnu build userdata --device ../device --os "$OS_PROFILE" "${objects[@]}"
+      - name: report
+        if: always()
+        run: |
+          for f in UniXNU/out/sheng/*/*/userdata/userdata-root.json; do
+            [ -f "$f" ] && { echo "$f"; cat "$f"; }
+          done
+          ls -l UniXNU/out/sheng/*/*/userdata/ || true
+      - name: root volume
+        if: inputs.dry_run != true
+        uses: actions/upload-artifact@v4
+        with:
+          name: userdata-root-${{ inputs.os }}
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
+          path: |
+            UniXNU/out/sheng/*/*/userdata/userdata-root.img
+            UniXNU/out/sheng/*/*/userdata/userdata-root.json
