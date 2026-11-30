@@ -49,8 +49,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: UniXNU/uefi-sheng
+          # Historical public firmware tree; exact hardware-run UEFI was not recorded.
+          ref: 66421cb7bb5694843aec8de1ca3d1de4c20cca38
           path: uefi-sheng
           submodules: recursive
+      - name: Normalize the pinned Mesa new-file patch header
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('UniXNU/patches/mesa/turnip-frame-diagnostics.patch')
+          old = b'--- /dev/null\n+++ b/src/freedreno/vulkan/tu_frame_diagnostic.h\n'
+          patch = path.read_bytes()
+          if patch.count(old) != 1 or b'new file mode 100644\n' + old in patch:
+              raise SystemExit('Unexpected pinned Mesa patch header')
+          path.write_bytes(patch.replace(old, b'new file mode 100644\n' + old, 1))
+          PY
       - name: tools
         run: |
           brew install dtc llvm lld cmake mtools ninja glslang shaderc spirv-tools bison pkgconf rustup blacktop/tap/ipsw
